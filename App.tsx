@@ -355,7 +355,7 @@ const App: React.FC = () => {
   }, [isSpeaking]);
 
   return (
-    <div className="flex flex-col md:flex-row h-screen w-full bg-slate-900 text-slate-100 overflow-hidden font-sans">
+    <div className="flex flex-col md:flex-row h-screen w-full bg-[#020918] text-slate-100 overflow-hidden font-sans">
       <div className="relative flex-1 h-2/3 md:h-full">
         <Scene 
           modelUrl={AVATARS[currentAvatar]}
@@ -372,24 +372,23 @@ const App: React.FC = () => {
         />
         
         <div className="absolute top-6 left-6 flex flex-col gap-2">
-          <div className="flex items-center gap-4 bg-slate-900/60 backdrop-blur-md px-4 py-2 rounded-full border border-slate-700">
-             <div className={`w-3 h-3 rounded-full ${
-               status === ConnectionStatus.CONNECTED ? 'bg-green-500 shadow-[0_0_10px_#22c55e]' : 
-               status === ConnectionStatus.CONNECTING ? 'bg-yellow-500 animate-pulse' : 
-               'bg-red-500'
+          <div className="flex items-center gap-3 bg-[#041126]/85 px-4 py-2 rounded-lg border border-cyan-500/25 text-xs font-medium tracking-wide">
+             <span className={`w-2.5 h-2.5 rounded-full ${
+               status === ConnectionStatus.CONNECTED ? 'bg-emerald-400' : 
+               status === ConnectionStatus.CONNECTING ? 'bg-amber-400' : 
+               'bg-rose-400'
              }`} />
-             <span className="text-sm font-medium uppercase tracking-wider">{status}</span>
-          </div>
-          <div className="flex items-center gap-2 bg-indigo-900/40 backdrop-blur-md px-4 py-2 rounded-full border border-indigo-700/50">
-            <UserCircle2 size={16} className="text-indigo-400" />
-            <span className="text-xs font-semibold uppercase">Avatar: {currentAvatar}</span>
+             <span className="text-sky-100">{status}</span>
+             <span className="text-cyan-500/40" aria-hidden="true">·</span>
+             <UserCircle2 size={14} className="text-cyan-400" />
+             <span className="text-cyan-200 capitalize">{currentAvatar}</span>
           </div>
         </div>
 
         {(lastTranscript || userTranscript) && (
           <div className="absolute top-24 left-1/2 -translate-x-1/2 w-full max-w-lg px-4 pointer-events-none">
-            <div className="bg-black/40 backdrop-blur-sm p-4 rounded-xl border border-white/10 text-center">
-              {userTranscript && <p className="text-slate-400 text-sm mb-1 italic">Tu: {userTranscript}</p>}
+            <div className="bg-[#030d1f]/85 p-4 rounded-xl border border-cyan-500/25 text-center shadow-lg">
+              {userTranscript && <p className="text-sky-300/80 text-sm mb-1 italic">Tu: {userTranscript}</p>}
               {lastTranscript && <p className="text-white text-lg font-medium capitalize">{currentAvatar}: {lastTranscript}</p>}
             </div>
           </div>
@@ -399,14 +398,14 @@ const App: React.FC = () => {
           {status === ConnectionStatus.DISCONNECTED || status === ConnectionStatus.ERROR ? (
             <button 
               onClick={connectToGemini}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-4 rounded-full font-bold shadow-xl transition-all transform hover:scale-105 flex items-center gap-2"
+              className="bg-cyan-500 hover:bg-cyan-400 text-[#021022] px-8 py-4 rounded-full font-bold shadow-[0_0_24px_rgba(6,182,212,0.35)] transition-all transform hover:scale-105 flex items-center gap-2 whitespace-nowrap"
             >
               <Power size={20} /> Connetti Avatar
             </button>
           ) : (
             <button 
               onClick={disconnect}
-              className="bg-red-600 hover:bg-red-500 text-white px-8 py-4 rounded-full font-bold shadow-xl transition-all transform hover:scale-105 flex items-center gap-2"
+              className="bg-rose-600 hover:bg-rose-500 text-white px-8 py-4 rounded-full font-bold shadow-[0_0_24px_rgba(225,29,72,0.35)] transition-all transform hover:scale-105 flex items-center gap-2 whitespace-nowrap"
             >
               <MicOff size={20} /> Disconnetti
             </button>
@@ -414,31 +413,37 @@ const App: React.FC = () => {
         </div>
       </div>
 
-      <div className="w-full md:w-96 bg-slate-800/50 backdrop-blur-lg border-l border-slate-700 flex flex-col h-1/3 md:h-full">
-        <div className="p-6 border-b border-slate-700 flex items-center justify-between">
-          <h2 className="text-xl font-bold flex items-center gap-2">
-            <Terminal size={20} className="text-indigo-400" /> Attività Sessione
+      <div className="w-full md:w-96 bg-[#041024] border-l border-cyan-500/20 flex flex-col h-1/3 md:h-full">
+        <div className="p-6 border-b border-cyan-500/20 flex items-center justify-between">
+          <h2 className="text-xl font-bold flex items-center gap-2 text-sky-50">
+            <Terminal size={20} className="text-cyan-400" /> Attività Sessione
           </h2>
-          <button onClick={() => setMessages([])} className="text-slate-400 hover:text-white transition-colors">
+          <button
+            onClick={() => setMessages([])}
+            aria-label="Cancella cronologia"
+            className="text-sky-300/70 hover:text-cyan-300 transition-colors"
+          >
             <RefreshCcw size={16} />
           </button>
         </div>
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center px-4">
-              <Volume2 size={48} className="mb-4 opacity-20" />
+            <div className="h-full flex flex-col items-center justify-center text-sky-200/50 text-center px-4">
+              <Volume2 size={48} className="mb-4 opacity-25 text-cyan-400" />
               <p>Connettiti e interagisci. Puoi chiederle di ballare, saltare o persino cambiare avatar chiamando "Mick"!</p>
             </div>
           ) : (
             messages.map((m, i) => (
               <div key={i} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                 <div className={`max-w-[85%] p-3 rounded-2xl text-sm ${
-                  m.role === 'user' ? 'bg-indigo-600 text-white rounded-tr-none' : 'bg-slate-700 text-slate-100 rounded-tl-none border border-slate-600'
+                  m.role === 'user'
+                    ? 'bg-cyan-600 text-white rounded-tr-none'
+                    : 'bg-[#081c38] text-sky-50 rounded-tl-none border border-cyan-500/25'
                 }`}>
                   {m.text}
                 </div>
-                <span className="text-[10px] text-slate-500 mt-1 uppercase">
-                  {m.role === 'user' ? 'Tu' : currentAvatar} • {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                <span className="text-[11px] text-sky-300/50 mt-1 tabular-nums">
+                  {m.role === 'user' ? 'Tu' : currentAvatar} · {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </span>
               </div>
             ))
