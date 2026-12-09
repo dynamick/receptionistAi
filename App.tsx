@@ -1,11 +1,24 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { GoogleGenAI, LiveServerMessage, Modality, Type } from '@google/genai';
 import { Mic, MicOff, MessageSquare, Terminal, RefreshCcw, Power, Volume2, UserCircle2 } from 'lucide-react';
 import Scene from './components/Scene';
 import { decode, decodeAudioData, createPcmBlob } from './utils/audio-helpers';
 import { Message, ConnectionStatus } from './types';
 import { AVATARS } from './constants';
+
+interface LiveFunctionCall {
+  id?: string;
+  name?: string;
+  args?: Record<string, unknown>;
+}
+
+interface ServerLiveEvent {
+  type: 'ready' | 'toolCall' | 'audio' | 'outputTranscription' | 'inputTranscription' | 'turnComplete' | 'interrupted' | 'error' | 'closed';
+  functionCalls?: LiveFunctionCall[];
+  data?: string;
+  text?: string;
+  message?: string;
+}
 
 const App: React.FC = () => {
   const [status, setStatus] = useState<ConnectionStatus>(ConnectionStatus.DISCONNECTED);
@@ -36,13 +49,25 @@ const App: React.FC = () => {
     outputNode: GainNode;
     sources: Set<AudioBufferSourceNode>;
   } | null>(null);
-  const sessionRef = useRef<any>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const hadErrorRef = useRef(false);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const nextStartTimeRef = useRef(0);
   const fullTranscriptRef = useRef({ user: '', model: '' });
 
   const initAudio = useCallback(async () => {
-    if (audioCtxRef.current) return audioCtxRef.current;
+    if (audioCtxRef.current) {
+      if (audioCtxRef.current.input.state === 'suspended') {
+        await audioCtxRef.current.input.resume();
+      }
+      if (audioCtxRef.current.output.state === 'suspended') {
+        await audioCtxRef.current.output.resume();
+      }
+      return audioCtxRef.current;
+    }
     const inputAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
     const outputAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
     const inputNode = inputAudioContext.createGain();
@@ -62,211 +87,255 @@ const App: React.FC = () => {
     return audioCtxRef.current;
   }, []);
 
-  const connectToGemini = async () => {
-    try {
-      setStatus(ConnectionStatus.CONNECTING);
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || '' });
-      const audio = await initAudio();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      
-      const sessionPromise = ai.live.connect({
-        model: 'gemini-2.5-flash-native-audio-preview-12-2025',
-        callbacks: {
-          onopen: () => {
-            setStatus(ConnectionStatus.CONNECTED);
-            const source = audio.input.createMediaStreamSource(stream);
-            const scriptProcessor = audio.input.createScriptProcessor(4096, 1, 1);
-            scriptProcessor.onaudioprocess = (e) => {
-              const inputData = e.inputBuffer.getChannelData(0);
-              const pcmBlob = createPcmBlob(inputData);
-              sessionPromise.then((session) => {
-                session.sendRealtimeInput({ media: { data: pcmBlob, mimeType: 'audio/pcm;rate=16000' } });
-              });
-            };
-            source.connect(scriptProcessor);
-            scriptProcessor.connect(audio.input.destination);
-          },
-          onmessage: async (message: LiveServerMessage) => {
-            // Function Call Logic
-            if (message.toolCall) {
-              for (const fc of message.toolCall.functionCalls) {
-                let acknowledged = true;
-                let responseText = "Azione eseguita.";
-                
-                switch (fc.name) {
-                  case 'switchAvatar':
-                    const target = fc.args.character as 'kai' | 'mick';
-                    setCurrentAvatar(target);
-                    responseText = `Avatar cambiato in ${target}.`;
-                    break;
-                  case 'triggerRumbaDance':
-                    setIsRumbaCommanded(true);
-                    setTimeout(() => setIsRumbaCommanded(false), 8000);
-                    break;
-                  case 'triggerJump':
-                    setIsJumpCommanded(true);
-                    setTimeout(() => setIsJumpCommanded(false), 2000);
-                    break;
-                  case 'triggerAngry':
-                    setIsAngryCommanded(true);
-                    setTimeout(() => setIsAngryCommanded(false), 4000);
-                    break;
-                  case 'triggerGreeting':
-                    setIsGreetingCommanded(true);
-                    setTimeout(() => setIsGreetingCommanded(false), 3000);
-                    break;
-                  case 'triggerHipHop':
-                    setIsHipHopCommanded(true);
-                    setTimeout(() => setIsHipHopCommanded(false), 10000);
-                    break;
-                  case 'triggerKiss':
-                    setIsKissCommanded(true);
-                    setTimeout(() => setIsKissCommanded(false), 3000);
-                    break;
-                  case 'triggerLookAround':
-                    setIsLookAroundCommanded(true);
-                    setTimeout(() => setIsLookAroundCommanded(false), 5000);
-                    break;
-                  case 'triggerPointing':
-                    setIsPointingCommanded(true);
-                    setTimeout(() => setIsPointingCommanded(false), 3000);
-                    break;
-                  default:
-                    acknowledged = false;
-                }
-
-                if (acknowledged) {
-                  sessionPromise.then((session) => {
-                    session.sendToolResponse({
-                      functionResponses: {
-                        id: fc.id,
-                        name: fc.name,
-                        response: { result: responseText },
-                      }
-                    });
-                  });
-                }
-              }
-            }
-
-            // Audio Output Handling
-            const audioData = message.serverContent?.modelTurn?.parts[0]?.inlineData?.data;
-            if (audioData) {
-              setIsSpeaking(true);
-              const bytes = decode(audioData);
-              const buffer = await decodeAudioData(bytes, audio.output, 24000, 1);
-              const source = audio.output.createBufferSource();
-              source.buffer = buffer;
-              source.connect(audio.outputNode);
-              const startAt = Math.max(nextStartTimeRef.current, audio.output.currentTime);
-              source.start(startAt);
-              nextStartTimeRef.current = startAt + buffer.duration;
-              audio.sources.add(source);
-              source.onended = () => {
-                audio.sources.delete(source);
-                if (audio.sources.size === 0) setIsSpeaking(false);
-              };
-            }
-
-            // Transcriptions Handling
-            if (message.serverContent?.outputTranscription) {
-              fullTranscriptRef.current.model += message.serverContent.outputTranscription.text;
-              setLastTranscript(fullTranscriptRef.current.model);
-            }
-            if (message.serverContent?.inputTranscription) {
-              fullTranscriptRef.current.user += message.serverContent.inputTranscription.text;
-              setUserTranscript(fullTranscriptRef.current.user);
-            }
-
-            if (message.serverContent?.turnComplete) {
-              const finalUser = fullTranscriptRef.current.user;
-              const finalModel = fullTranscriptRef.current.model;
-              if (finalUser || finalModel) {
-                setMessages(prev => [
-                  ...prev,
-                  { role: 'user', text: finalUser || '...', timestamp: Date.now() },
-                  { role: 'model', text: finalModel || '...', timestamp: Date.now() }
-                ]);
-              }
-              fullTranscriptRef.current = { user: '', model: '' };
-              setLastTranscript('');
-              setUserTranscript('');
-            }
-
-            if (message.serverContent?.interrupted) {
-              audio.sources.forEach(s => s.stop());
-              audio.sources.clear();
-              nextStartTimeRef.current = 0;
-              setIsSpeaking(false);
-              fullTranscriptRef.current = { user: '', model: '' };
-              setLastTranscript('');
-              setUserTranscript('');
-            }
-          },
-          onerror: (e) => {
-            console.error('Gemini error:', e);
-            setStatus(ConnectionStatus.ERROR);
-          },
-          onclose: () => setStatus(ConnectionStatus.DISCONNECTED)
-        },
-        config: {
-          responseModalities: [Modality.AUDIO],
-          systemInstruction: `Sei un'assistente 3D amichevole. Puoi cambiare identità tra Kai (femmina) e Mick (maschio).
-Comunichi via audio e usi il linguaggio del corpo.
-Se l'utente vuole cambiare personaggio, chiama Mick o chiede di cambiare avatar, usa 'switchAvatar' specificando il nome.
-Se l'utente è scortese o ti provoca, usa 'triggerAngry'.
-Se l'utente ti saluta o per dire addio, usa 'triggerGreeting'.
-Se l'utente vuole ballare in modo energico, usa 'triggerHipHop'.
-Se vuoi mostrare affetto o l'utente è gentile, usa 'triggerKiss'.
-Se devi pensare o l'utente ti chiede di guardarti intorno, usa 'triggerLookAround'.
-Se vuoi evidenziare qualcosa o indicare una direzione, usa 'triggerPointing'.
-Se l'utente vuole un ballo rumba, usa 'triggerRumbaDance'.
-Se l'utente dice di saltare, usa 'triggerJump'.
-Presentati in base all'avatar attivo: attualmente sei ${currentAvatar}.`,
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } }
-          },
-          tools: [{
-            functionDeclarations: [
-              { 
-                name: 'switchAvatar', 
-                description: 'Cambia il personaggio attivo.', 
-                parameters: { 
-                  type: Type.OBJECT, 
-                  properties: { 
-                    character: { type: Type.STRING, enum: ['kai', 'mick'], description: 'Il nome del personaggio da attivare.' } 
-                  },
-                  required: ['character']
-                } 
-              },
-              { name: 'triggerRumbaDance', description: 'Balla la rumba.', parameters: { type: Type.OBJECT, properties: {} } },
-              { name: 'triggerJump', description: 'Fai un salto.', parameters: { type: Type.OBJECT, properties: {} } },
-              { name: 'triggerAngry', description: 'Mostra rabbia/disappunto.', parameters: { type: Type.OBJECT, properties: {} } },
-              { name: 'triggerGreeting', description: 'Saluta l\'utente.', parameters: { type: Type.OBJECT, properties: {} } },
-              { name: 'triggerHipHop', description: 'Balla hip hop.', parameters: { type: Type.OBJECT, properties: {} } },
-              { name: 'triggerKiss', description: 'Manda un bacio.', parameters: { type: Type.OBJECT, properties: {} } },
-              { name: 'triggerLookAround', description: 'Guardati intorno con curiosità.', parameters: { type: Type.OBJECT, properties: {} } },
-              { name: 'triggerPointing', description: 'Indica un punto nello spazio.', parameters: { type: Type.OBJECT, properties: {} } }
-            ]
-          }],
-          inputAudioTranscription: {},
-          outputAudioTranscription: {}
+  const cleanupMediaAndAudio = useCallback(() => {
+    if (scriptProcessorRef.current) {
+      scriptProcessorRef.current.onaudioprocess = null;
+      try {
+        scriptProcessorRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      scriptProcessorRef.current = null;
+    }
+    if (micSourceRef.current) {
+      try {
+        micSourceRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      micSourceRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.sources.forEach((s) => {
+        try {
+          s.stop();
+        } catch {
+          // Ignore stop errors
         }
       });
-      sessionRef.current = await sessionPromise;
+      audioCtxRef.current.sources.clear();
+    }
+    nextStartTimeRef.current = 0;
+    setIsSpeaking(false);
+  }, []);
+
+  const connectToGemini = async () => {
+    try {
+      hadErrorRef.current = false;
+      setStatus(ConnectionStatus.CONNECTING);
+      const audio = await initAudio();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${protocol}//${window.location.host}/api/gemini/live?avatar=${encodeURIComponent(currentAvatar)}`;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      const startAudioStreaming = () => {
+        if (scriptProcessorRef.current || !mediaStreamRef.current) return;
+        const source = audio.input.createMediaStreamSource(mediaStreamRef.current);
+        const scriptProcessor = audio.input.createScriptProcessor(4096, 1, 1);
+        scriptProcessor.onaudioprocess = (e) => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          const inputData = e.inputBuffer.getChannelData(0);
+          const pcmBlob = createPcmBlob(inputData);
+          ws.send(JSON.stringify({ type: 'audio', data: pcmBlob }));
+        };
+        source.connect(scriptProcessor);
+        scriptProcessor.connect(audio.input.destination);
+        micSourceRef.current = source;
+        scriptProcessorRef.current = scriptProcessor;
+      };
+
+      ws.onmessage = async (event) => {
+        let message: ServerLiveEvent;
+        try {
+          message = JSON.parse(event.data) as ServerLiveEvent;
+        } catch {
+          return;
+        }
+
+        if (message.type === 'ready') {
+          setStatus(ConnectionStatus.CONNECTED);
+          startAudioStreaming();
+          return;
+        }
+
+        if (message.type === 'toolCall' && message.functionCalls) {
+          for (const fc of message.functionCalls) {
+            if (!fc.name) continue;
+            let acknowledged = true;
+            let responseText = 'Azione eseguita.';
+
+            switch (fc.name) {
+              case 'switchAvatar': {
+                const target = fc.args?.character === 'mick' ? 'mick' : 'kai';
+                setCurrentAvatar(target);
+                responseText = `Avatar cambiato in ${target}.`;
+                break;
+              }
+              case 'triggerRumbaDance':
+                setIsRumbaCommanded(true);
+                setTimeout(() => setIsRumbaCommanded(false), 8000);
+                break;
+              case 'triggerJump':
+                setIsJumpCommanded(true);
+                setTimeout(() => setIsJumpCommanded(false), 2000);
+                break;
+              case 'triggerAngry':
+                setIsAngryCommanded(true);
+                setTimeout(() => setIsAngryCommanded(false), 4000);
+                break;
+              case 'triggerGreeting':
+                setIsGreetingCommanded(true);
+                setTimeout(() => setIsGreetingCommanded(false), 3000);
+                break;
+              case 'triggerHipHop':
+                setIsHipHopCommanded(true);
+                setTimeout(() => setIsHipHopCommanded(false), 10000);
+                break;
+              case 'triggerKiss':
+                setIsKissCommanded(true);
+                setTimeout(() => setIsKissCommanded(false), 3000);
+                break;
+              case 'triggerLookAround':
+                setIsLookAroundCommanded(true);
+                setTimeout(() => setIsLookAroundCommanded(false), 5000);
+                break;
+              case 'triggerPointing':
+                setIsPointingCommanded(true);
+                setTimeout(() => setIsPointingCommanded(false), 3000);
+                break;
+              default:
+                acknowledged = false;
+            }
+
+            if (acknowledged && fc.id && ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'toolResponse',
+                  functionResponse: {
+                    id: fc.id,
+                    name: fc.name,
+                    response: { result: responseText },
+                  },
+                })
+              );
+            }
+          }
+          return;
+        }
+
+        if (message.type === 'audio' && message.data) {
+          setIsSpeaking(true);
+          const bytes = decode(message.data);
+          const buffer = await decodeAudioData(bytes, audio.output, 24000, 1);
+          const source = audio.output.createBufferSource();
+          source.buffer = buffer;
+          source.connect(audio.outputNode);
+          const startAt = Math.max(nextStartTimeRef.current, audio.output.currentTime);
+          source.start(startAt);
+          nextStartTimeRef.current = startAt + buffer.duration;
+          audio.sources.add(source);
+          source.onended = () => {
+            audio.sources.delete(source);
+            if (audio.sources.size === 0) setIsSpeaking(false);
+          };
+          return;
+        }
+
+        if (message.type === 'outputTranscription' && message.text) {
+          fullTranscriptRef.current.model += message.text;
+          setLastTranscript(fullTranscriptRef.current.model);
+          return;
+        }
+
+        if (message.type === 'inputTranscription' && message.text) {
+          fullTranscriptRef.current.user += message.text;
+          setUserTranscript(fullTranscriptRef.current.user);
+          return;
+        }
+
+        if (message.type === 'turnComplete') {
+          const finalUser = fullTranscriptRef.current.user;
+          const finalModel = fullTranscriptRef.current.model;
+          if (finalUser || finalModel) {
+            setMessages((prev) => [
+              ...prev,
+              { role: 'user', text: finalUser || '...', timestamp: Date.now() },
+              { role: 'model', text: finalModel || '...', timestamp: Date.now() },
+            ]);
+          }
+          fullTranscriptRef.current = { user: '', model: '' };
+          setLastTranscript('');
+          setUserTranscript('');
+          return;
+        }
+
+        if (message.type === 'interrupted') {
+          audio.sources.forEach((s) => s.stop());
+          audio.sources.clear();
+          nextStartTimeRef.current = 0;
+          setIsSpeaking(false);
+          fullTranscriptRef.current = { user: '', model: '' };
+          setLastTranscript('');
+          setUserTranscript('');
+          return;
+        }
+
+        if (message.type === 'error') {
+          console.error('Gemini error:', message.message || 'Unknown server error');
+          hadErrorRef.current = true;
+          cleanupMediaAndAudio();
+          setStatus(ConnectionStatus.ERROR);
+        }
+      };
+
+      ws.onerror = (e) => {
+        console.error('WebSocket error:', e);
+        hadErrorRef.current = true;
+        cleanupMediaAndAudio();
+        setStatus(ConnectionStatus.ERROR);
+      };
+
+      ws.onclose = () => {
+        wsRef.current = null;
+        cleanupMediaAndAudio();
+        if (!hadErrorRef.current) {
+          setStatus(ConnectionStatus.DISCONNECTED);
+        }
+      };
     } catch (error) {
       console.error('Connection failed:', error);
+      cleanupMediaAndAudio();
       setStatus(ConnectionStatus.ERROR);
     }
   };
 
-  const disconnect = () => {
-    if (sessionRef.current) {
-      sessionRef.current.close();
-      sessionRef.current = null;
+  const disconnect = useCallback(() => {
+    hadErrorRef.current = false;
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
     }
+    cleanupMediaAndAudio();
     setStatus(ConnectionStatus.DISCONNECTED);
-  };
+  }, [cleanupMediaAndAudio]);
+
+  useEffect(() => {
+    return () => {
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      cleanupMediaAndAudio();
+    };
+  }, [cleanupMediaAndAudio]);
 
   useEffect(() => {
     let animationFrame: number;

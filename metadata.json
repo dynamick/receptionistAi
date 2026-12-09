@@ -3,5 +3,8 @@
   "description": "An interactive 3D avatar powered by Gemini Live API and Ready Player Me, featuring real-time lip-sync and voice interaction.",
   "requestFramePermissions": [
     "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }
